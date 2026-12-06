@@ -1,0 +1,1 @@
+Atlas Evolution `0.14.2` · Hermes Agent `>= 0.23.1` (`0.23.1` – `0.23.6+`) · Python `3.11` – `3.14` (stdlib only) · [MIT License](https://github.com/sesantanajr/hermes-atlas-evolution/blob/main/LICENSE)
