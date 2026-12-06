@@ -1,48 +1,46 @@
-# Ciclo de Evolução e Índice (`0–100`)
+# Ciclo de Evolução e Índice
 
-O coração do **Atlas Evolution** é transformar falhas reais e repetidas do agente em melhorias concretas, medidas estatisticamente, sem guardar texto de conversas nem desperdiçar tokens.
+[English](Evolution-Loop-and-Index) · [Español](Ciclo-de-Evolucion-e-Indice) · **Português (Brasil)** · [Início da Wiki](Home)
 
----
+Como o Atlas Evolution transforma falhas repetidas em lições estatisticamente medidas e calcula uma nota diária transparente de `0–100` por perfil.
 
-## 1. Da Falha à Lição
+## 1. Arquitetura em Malha Fechada
 
-1. **Observação barata (`35 ms` de orçamento SQLite WAL):** cada chamada de ferramenta registra apenas contadores diários e, em caso de erro nos turnos do dono, uma assinatura normalizada `(ferramenta, classe, detalhe_seguro)` — lendo apenas a exceção final de tracebacks e o trecho final de saídas longas.
-2. **Derivação:** quando a mesma assinatura se repete em dias distintos nos turnos do dono:
-   - Se houver modelo determinístico seguro (como `missing_arg`, `not_found`, `json_invalid`, `rate_limited`, `blocked_by_policy`), cria uma lição de uma frase (ativa em `lessons: auto`, ou aguardando aprovação em `suggest`).
-   - Se não houver modelo fixo e o **refletor** estiver ligado (máx. 6 chamadas/dia por padrão via tarefa auxiliar `evolution_reflector` do Hermes), envia um trecho mascarado de até 300 caracteres e gera um rascunho em quarentena que **sempre aguarda aprovação humana**.
-   - Recusas de aprovação (`approval_refused`) e falhas causadas por outros plugins (`plugin_fault`, `rewritten_command`) **nunca** viram lição.
+```mermaid
+flowchart LR
+    A["Hooks do Hermes + Histórico 14d"] --> B["22 Classes de Falha (Sem Texto Privado)"]
+    B --> C["14 Padrões Fixos"]
+    B -.-> D["Refletor (<= 6/dia, Redigido)"]
+    C --> E["Manual de Lições (Ativas / Candidatas)"]
+    D -.->|"Quarentena"| E
+    E --> F["Prompt de Sistema e Dicas Cooperativas"]
+    B --> G["Medição Poisson e Índice de Evolução"]
+    G --> H["Propostas Reversíveis e Aposentadoria Auto"]
+```
 
----
+1. **Classificação segura:** Chamadas com falha viram `(ferramenta, classe_de_falha, detalhe_filtrado)`. Texto de conversa, prompts e argumentos brutos nunca são gravados.
+2. **Padrões Fixos e Refletor em Quarentena:** Uma assinatura repetida `>= 3` vezes em `>= 2` sessões ou dias ativa uma lição de padrão fixo (após 2 ocorrências nos seus próprios turnos em `lessons: auto`). Falhas sem padrão ganham rascunho JSON do refletor (`<= 300` caracteres redigidos) que permanece em **quarentena** até sua aprovação.
+3. **Medição real (`lesson_measure`):** Medida desde o instante em que o agente lê a lição pela primeira vez:
+   - **Eficaz (`ajuda`):** Linha de base prevê `>= 3,0` falhas após exposição e as falhas caem com Poisson unilateral `p < 0,10`.
+   - **Crédito provisório (`0.14.2`):** Lições ativas lidas há `>= 3` dias que reduzem a taxa de falha em `>= 50%` somam peso `0,5` enquanto acumulam amostra completa.
+   - **Aposentada (`auto`):** Lições sem redução após `>= 30` chamadas ou cuja ferramenta fica 30 dias sem uso são aposentadas sozinhas.
 
-## 2. Medição Estatística (Poisson) e Justiça na `0.14.2`
+![Aba Lições na v0.14.2 com busca instantânea e reduções medidas de falhas](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-lessons-pt.png)
 
-Uma lição só começa a ser medida **a partir do instante em que o agente realmente a leu** (`lesson_measure`: no prompt de sistema ou via `tool_hints`).
+## 2. O Índice de Evolução (`0–100`)
 
-- **Veredicto `effective` formal:** exige que a taxa histórica antes da ativação preveja pelo menos **3,0 falhas esperadas** após a leitura, que a taxa tenha caído pela metade ou mais e que ver tão poucas falhas seja improvável por acaso (**teste de Poisson, `p <= 0,1`**).
-- **Veredicto `ineffective`:** a falha continua ocorrendo no mesmo ritmo (3+ vezes em 14 dias) enquanto o agente lê a lição (aposentada automaticamente no Modo Auto).
-- **Peso provisório na `0.14.2`:** lições ativas já lidas há **3+ dias** que cortaram a taxa de falha pela metade ou mais (por exemplo, zeraram o erro), mas ainda aguardam acumular `3,0` falhas esperadas de base, contribuem com **peso `0,5`** na subnota `lições` (com teto de `85` até existir pelo menos uma lição formalmente `effective`). Isso impede que um único recurso travado (`ineffective`) zere um manual inteiro que está funcionando na prática.
-- **Compartilhamento entre perfis:** no Modo Auto, lições comprovadas (`effective`) num perfil são oferecidas aos outros perfis da mesma instalação (chegando como candidatas para aprovação).
+| Componente | Peso | O que mede | Amostra mín. (7d) |
+|---|---:|---|---|
+| `tools` | `30%` | Chamadas de ferramentas sem falha | `40` chamadas |
+| `turns` | `25%` | Turnos concluídos e sem lentidão | `20` turnos |
+| `feedback` | `15%` | Correções suas vs. sinais positivos | `20` turnos seus |
+| `lessons` | `15%` | Lições eficazes (`1,0`) + provisórias 3d (`0,5`) | `1` lição |
+| `health` | `15%` | Gateway, SQLite WAL, contexto, plugins | Leitura ativa |
 
----
+## 3. Modos e Propostas
 
-## 3. O Índice de Evolução (`0–100`)
+- **Assistido** *(padrão)*: Remove entradas idênticas entre `MEMORY.md` e `USER.md` (com backup); todo o resto vira proposta.
+- **Auto** *(você liga)*: Também trava skills reescritas em excesso, aposenta lições ineficazes, move pastas `.install-*` quebradas para a lixeira (30d), repara o Python do serviço do gateway quando morto, roda `hermes pm gc` semanal quando seguro e instala o plugin pelo catálogo em perfis ativos.
+- **Manual**: Apenas mede e propõe.
 
-Calculado por perfil e por dia a partir de cinco dimensões, sem chamar nenhum modelo:
-
-| Componente | O que mede |
-|---|---|
-| **Ferramentas (`tools`)** | Taxa de sucesso das chamadas de ferramentas do perfil. |
-| **Turnos (`turns`)** | Proporção de turnos concluídos sem falha e dentro do limite de tempo (`slow_turn_seconds`). |
-| **Você (`owner`)** | Sinais do dono nos chats e na CLI (correções e perguntas repetidas vs. interações normais/agradecimentos). |
-| **Lições (`lessons`)** | Proporção de lições eficazes (incluindo peso provisório `0,5` das lições ativas que já reduziram erros por 3+ dias) sobre lições ineficazes. |
-| **Saúde (`health`)** | Saúde operacional do Hermes e do banco de sessões. |
-
-Quando o índice sobe ou cai, `insights.py` explica exatamente **qual componente moveu a nota e por quê** (ex.: `O que o moveu: lições 0 → 56`) e lista até **3 ações prioritárias** ordenadas pelos pontos que podem devolver ao índice, além de alertar picos de falha no mesmo dia (`failure_spike`).
-
----
-
-## 4. Saúde das Skills e Curador
-
-O plugin acompanha `skills/.usage.json` e o registro do curador automático do Hermes:
-- Detecta skills em **churn** (reescritas repetidas pelo curador) ou **flip-flop** (indo e voltando entre versões) e, no Modo Auto, aplica `hermes -p <perfil> curator lock <skill>` (com desfazer via `curator unlock`).
-- Mede o desfecho dos turnos por skill carregada (`skill_outcomes`), sinalizando skills cujos turnos falham ou exigem correção muito acima da média do perfil.
+![Aba Propostas na v0.14.2 com filtro instantâneo e etiquetas de risco](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-proposals-pt.png)

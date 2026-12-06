@@ -1,47 +1,33 @@
-# Security, Privacy & Command Reference
+# Security, Runtime Guard & CLI Reference
 
-**Atlas Evolution** is engineered to run inside Hermes Agent under strict security boundaries: zero network access of its own, zero credential contact, and strict operator-only control over decisions and protections.
+**English** · [Español](Seguridad-y-Comandos) · [Português (Brasil)](Seguranca-e-Comandos) · [Wiki Home](Home)
 
----
+## 1. Security & Privacy Boundaries
 
-## 1. Security & Privacy Guarantees
+- **Zero conversation content stored:** Prompts, messages, tool arguments, and raw log lines never enter SQLite. Only counters, filtered 32-char identifiers, hashed session IDs, lessons, decisions, and `<= 300`-char redacted reflector excerpts (14d) are stored under `<profile>/evolution/` (`0700` / `0600`).
+- **Zero credentials touched:** Never reads, stats, or backs up `.env`, `*.env`, or `auth.json`. Child processes always strip `HERMES_YOLO_MODE`, `HERMES_YOLO`, and `HERMES_ACP_AUTO_APPROVE`.
+- **Operator-only decisions:** CLI approvals/undo/settings verify `/proc` ancestry, cgroups, and session env vars so an agent shell is always refused. Unauthenticated dashboards stay strictly read-only and mask non-template lesson text.
+- **Config trust boundary:** Trust-widening settings (`mode` != `manual`, `runtime_guard: false`, `tool_hints: true`, `agent_tools: true`, `owner_*`, `reflector_daily_limit > 6`, `overlay_pins`) count **only** from `config.yaml`, never from `<profile>/evolution/settings.json`.
+- **Runtime Guard (`guard.py`):** Blocks agent terminal commands (up to `8` nested shell/interpreter levels in `< 0.7 s`) that would stop/kill the gateway, delete/overwrite Hermes or its Python runtime, or disable this plugin.
 
-- **Zero own network & zero telemetry:** the plugin opens no network connections of its own and never self-updates. New code arrives solely through Hermes' own `plugins install` / `plugins update`.
-- **Zero credential file contact:** `.env`, `*.env`, and `auth.json` are never opened, read, or even touched with `stat`/`lstat`.
-- **Zero conversation text stored:** prompts, messages, and tool arguments never enter `evolution.sqlite3` (`0600` inside a `0700` directory). When the reflector is on, at most one scrubbed (`<= 300`-char) error excerpt per untemplated owner failure is kept for up to 14 days.
-- **Strict operator boundary:** only the operator (in an interactive terminal outside the agent's process tree, or logged into a password/OAuth-authenticated dashboard with `X-Atlas-Evolution: 1`) can approve lessons, apply proposals, or widen settings. Agent-writable `settings.json` can only narrow; trust-widening keys (`mode`, `tool_hints`, `agent_tools`, `owner_sender_ids`, `owner_platforms`, `runtime_guard: false`, `reflector_daily_limit > 6`) count exclusively from Hermes' `config.yaml`.
-- **Clean child environments:** child commands strip approval-bypass variables (`HERMES_YOLO_MODE`, `HERMES_YOLO`, `HERMES_ACP_AUTO_APPROVE`, etc.).
+![Settings tab in v0.14.2 showing Mode, fleet_managed, and overlay_pins](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-settings-en.png)
 
----
+## 2. Quick Command Cheat Sheet
 
-## 2. Runtime Guard (`pre_tool_call`)
+`hermes -p <profile> evolution <command> [--lang en|pt] [--format md|json]`
 
-Enabled by default (except under `plugins.isolation: host`, where it stays off so a host crash can never block tools), the guard inspects terminal commands up to 8 nesting levels (`bash -c`, `eval`, `$(...)`, `systemd-run`, `watch`, `busybox`, here-docs, `python -c`) in under `0.7 s` and blocks three accident classes:
-
-1. **`gateway_stop`:** agent commands that would stop, restart, or kill `hermes-gateway` (`systemctl`, `pkill`, `kill`, `hermes gateway restart|stop`).
-2. **`runtime_removal`:** deleting, moving, truncating, or changing permissions on the running Python interpreter, Hermes' source tree, `.hermes` root, or the profile directory.
-3. **`plugin_settings`:** agent attempts to disable/remove `hermes-atlas-evolution` or rewrite `config.yaml` / `plugins.entries.hermes-atlas-evolution`.
-
----
-
-## 3. Quick Command Reference
-
-Run `hermes -p <profile> evolution <command>` (`--lang en|pt`, `--format md|json`):
-
-| Command | Purpose |
+| Command | Summary |
 |---|---|
-| *(none)* / `menu` | Opens the 15-screen interactive terminal menu (prints `status` in agent shells or pipes). |
-| `status` | Full profile snapshot: Needs attention, Evolution Index (`0–100`), prioritized next steps, hook latency in ms, health, and profiles. |
-| `report [--days N]` | `N`-day comparative digest (`7` by default), separating profile plugins from Hermes' bundled plugins. |
-| `learn` | Runs one learning pass immediately. |
-| `lessons list \| review \| approve <id> \| retire <id> \| add \| export \| import` | Manages lessons and exports/imports packs across profiles. |
-| `proposals list \| approve <id> \| reject <id>` | Lists and applies proposals (automatically scoping `-p <profile>` on named profiles). |
-| `decisions list \| undo <id>` | Full manual and automatic decision log with step-by-step undo. |
-| `fleet [show \| check \| report \| schedule]` | Consolidated view of all profiles, post-update drift, gateway memory, and daily no-agent schedule. |
-| `fleet auto [status \| on \| off]` | Enables or reverts Auto mode across every profile at once. |
-| `environment [show \| scan \| catalog]` | Scans plugins, real conflicts, `+local` builds, unused/duplicate skills, and Hermes' catalog. |
-| `care [check \| doctor \| pm-doctor \| fix \| gc \| fix-gateway \| undo-gateway]` | Safe Hermes health checks, cleanup, and gateway systemd unit repair/undo. |
-| `update [--all \| --profiles a,b] [--install-missing] [--list] [--yes]` | Updates the plugin across selected profiles via Hermes' own CLI. |
-| `system [check \| plan \| upgrade \| repair \| report]` | Operator-initiated Debian/Ubuntu (`apt`) system updates as root. |
-| `schedule-digest [--deliver <target>]` | Schedules the weekly no-agent digest (staggered across named profiles). |
-| `owner`, `usage`, `skills`, `experiments` | Chat owner configuration, model/tool cost accounting, skill churn, and before/after verdicts. |
+| `evolution` / `evolution menu` | 15-screen interactive operator menu (`status` in pipes/agent shells) |
+| `evolution status` | Attention items, Evolution Index (`0–100`) & drivers, hook `p50`/`p95`, health |
+| `evolution fleet [show \| check \| auto \| report \| schedule]` | Multi-profile table, Auto-for-all switch, 24h report, daily cron |
+| `evolution report [--days 7]` | Weekly digest vs. prior period |
+| `evolution learn` | Immediate learning pass |
+| `evolution lessons [list \| review \| approve \| retire \| add \| export \| import]` | Manage and share lessons across profiles |
+| `evolution proposals [list \| approve <id> \| reject <id>]` | Review and apply reversible proposals |
+| `evolution decisions [list \| undo <id>]` | Audit trail and one-step undo |
+| `evolution environment [show \| scan \| catalog]` | Cross-profile plugin/skill audit & AST zero-conflict scan |
+| `evolution care [check \| doctor \| pm-doctor \| fix \| gc \| fix-gateway \| undo-gateway]` | Hermes health checks & gateway unit repair |
+| `evolution update [--all \| --list \| --install-missing]` | Update plugin across profiles via Hermes' own commands |
+| `evolution system [check \| plan \| upgrade \| repair \| report]` | Root-only Debian/Ubuntu `apt` planning, upgrade & recovery |
+| `evolution owner` · `skills` · `experiments` · `usage` · `schedule-digest` | Chat ownership, skill churn, verdicts, cost & weekly cron |

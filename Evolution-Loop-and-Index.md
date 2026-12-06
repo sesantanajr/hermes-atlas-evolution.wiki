@@ -1,48 +1,46 @@
-# Evolution Loop & Index (`0–100`)
+# Evolution Loop & Index
 
-At the core of **Atlas Evolution** is a closed feedback loop that turns recurring tool failures into concise, statistically verified lessons — without storing conversation text or burning tokens.
+**English** · [Español](Ciclo-de-Evolucion-e-Indice) · [Português (Brasil)](Ciclo-de-Evolucao-e-Indice) · [Wiki Home](Home)
 
----
+How Atlas Evolution turns recurring tool errors into statistically verified lessons and computes a transparent `0–100` daily score per profile.
 
-## 1. From Failure to Lesson
+## 1. Closed-Loop Architecture
 
-1. **Low-overhead observation (`35 ms` SQLite WAL budget):** every tool call updates daily counters and, on owner-turn errors, records a normalized signature `(tool, class, safe_hint)` — reading only the final exception of tracebacks and the tail of long outputs.
-2. **Derivation:** once a signature recurs across distinct days in the owner's turns:
-   - Known failure classes (`missing_arg`, `not_found`, `json_invalid`, `rate_limited`, `blocked_by_policy`, etc.) produce a single-sentence template lesson (`active` under `lessons: auto`, `candidate` under `suggest`).
-   - Untemplated failures, when the **reflector** is enabled (at most 6 calls/day by default through Hermes' `evolution_reflector` auxiliary task), send a scrubbed `<= 300`-char error excerpt to produce a quarantined draft that **always waits for operator approval**.
-   - User-denied approvals (`approval_refused`) and external plugin faults (`plugin_fault`, `rewritten_command`) **never** become lessons.
+```mermaid
+flowchart LR
+    A["Hermes Hooks + 14d History"] --> B["22 Failure Classes (No Raw Text)"]
+    B --> C["14 Built-in Templates"]
+    B -.-> D["Reflector (<= 6/day, Redacted)"]
+    C --> E["Playbook (Active / Candidate)"]
+    D -.->|"Quarantine"| E
+    E --> F["System Prompt & Cooperative Hints"]
+    B --> G["Poisson Measurement & Evolution Index"]
+    G --> H["Reversible Proposals & Auto Retirement"]
+```
 
----
+1. **Privacy-safe classification:** Failing tool calls become `(tool, failure_class, short_filtered_hint)`. Conversation text, prompts, and raw tool arguments are never stored.
+2. **Templates & Quarantine Reflector:** A signature repeating `>= 3` times across `>= 2` sessions or days activates a concise template lesson (once your own turns hit it twice in `lessons: auto`). Untemplated owner errors get a JSON-checked reflector draft (`<= 300` redacted chars) that stays in **quarantine** until you approve it.
+3. **Real measurement (`lesson_measure`):** Measured from the first timestamp the agent reads the lesson:
+   - **Effective (`helps`):** Baseline predicts `>= 3.0` failures after exposure and observed failures fall with one-sided Poisson `p < 0.10`.
+   - **Provisional credit (`0.14.2`):** Active lessons read for `>= 3` days that cut failure rate by `>= 50%` contribute `0.5` weight before reaching `3.0` expected failures.
+   - **Retired (`auto`):** Lessons that fail to reduce errors across `>= 30` calls or whose tool goes unused for 30 days are retired automatically.
 
-## 2. Poisson Statistical Measurement & `0.14.2` Fairness
+![Lessons tab in v0.14.2 with instant search bar and measured failure-rate drops](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-lessons-en.png)
 
-Measurement begins **only from the moment the agent first saw the lesson** (`lesson_measure`: via system prompt or `tool_hints`).
+## 2. The Evolution Index (`0–100`)
 
-- **Formal `effective` verdict:** requires the prior baseline to predict at least **3.0 expected failures** after exposure, at least a 50% drop in failure rate, and a **Poisson tail probability `p <= 0.1`**.
-- **`ineffective` verdict:** failures continue at the prior rate (3+ in 14 days) while the agent reads the lesson (automatically retired in Auto mode).
-- **Provisional credit in `0.14.2`:** active lessons shown for **3+ days** that cut their failure rate by 50% or more while still accumulating 3.0 expected failures contribute **half weight (`0.5`)** to the `lessons` subscore (capped at `85` until at least one lesson reaches formal `effective`), preventing a single unpreventable locked-resource failure from zeroing out a working playbook.
-- **Cross-profile sharing:** in Auto mode, formally `effective` lessons are offered to sibling profiles on the same Hermes install as reviewable candidates.
+| Component | Weight | What it tracks | Min 7d sample |
+|---|---:|---|---|
+| `tools` | `30%` | Share of non-failing tool calls | `40` calls |
+| `turns` | `25%` | Completed, non-slow turns | `20` turns |
+| `feedback` | `15%` | Owner corrections vs. positive signals | `20` owner turns |
+| `lessons` | `15%` | Effective (`1.0`) + provisional 3d (`0.5`) lessons | `1` lesson |
+| `health` | `15%` | Gateway, SQLite WAL, context size, plugins | Active check |
 
----
+## 3. Modes & Proposals
 
-## 3. The Evolution Index (`0–100`)
+- **Assist** *(default)*: Removes exact duplicate entries between `MEMORY.md` and `USER.md` (with backup); everything else becomes a proposal.
+- **Auto** *(opt-in)*: Also locks curator-churned skills, retires ineffective lessons, moves failed `.install-*` folders to 30d trash, repairs dead user gateway systemd Python paths, runs weekly `hermes pm gc` when safe, and installs itself by catalog name in active profiles.
+- **Manual**: Measures and proposes only.
 
-Computed daily per profile across five components with zero model calls:
-
-| Component | What it measures |
-|---|---|
-| **Tools (`tools`)** | Tool call success rate across the profile. |
-| **Turns (`turns`)** | Share of turns completing without failure and within `slow_turn_seconds`. |
-| **Owner (`owner`)** | Owner corrections and repeated questions vs. smooth turns and positive signals. |
-| **Lessons (`lessons`)** | Effective + provisional working lessons vs. ineffective lessons. |
-| **Health (`health`)** | Operational health of Hermes and its session store. |
-
-Whenever the index moves, `insights.py` explains **which component moved it and why** (e.g. `lessons 0 → 56`) and ranks up to **3 next actions** by potential index gain, alongside same-day `failure_spike` alerts.
-
----
-
-## 4. Skill Churn & Outcome Tracking
-
-Atlas Evolution reads `skills/.usage.json` and Hermes' curator ledger:
-- Flags skills caught in curator rewrite **churn** or **flip-flops**, locking them in Auto mode via `hermes -p <profile> curator lock <skill>` (undoable via `curator unlock`).
-- Tracks turn outcomes per loaded skill (`skill_outcomes`), highlighting skills whose turns fail or trigger owner corrections significantly more often than the profile baseline.
+![Proposals tab in v0.14.2 with instant filter bar and risk badges](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-proposals-en.png)

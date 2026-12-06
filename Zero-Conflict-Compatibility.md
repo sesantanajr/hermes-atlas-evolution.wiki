@@ -1,60 +1,41 @@
-# Zero-Conflict Compatibility (`0.14.2`)
+# Zero-Conflict Compatibility
 
-In production Hermes Agent fleets — where dozens of plugins run side by side (token deduplicators, terminal noise sanitizers, search rankers such as Jev, security scanners such as `security-guidance`, skill routers, and MCP guards) — a self-improvement plugin must **make the agent better without ever blocking, silencing, or colliding with any other plugin**.
+**English** · [Español](Compatibilidad-Cero-Conflicto) · [Português (Brasil)](Compatibilidade-Zero-Conflito) · [Wiki Home](Home)
 
-In `0.14.2`, **Atlas Evolution** combines a **cooperative runtime** with **deep AST static analysis** so it never conflicts at runtime and never cries wolf on compatible plugin pairs.
+In Hermes Agent, multiple plugins can subscribe to `pre_llm_call` and `post_tool_call` additively, **but `transform_tool_result` keeps only the first non-`None` return value**. Atlas Evolution `0.14.2` is engineered so it never breaks or shadows your other plugins — and never raises false conflict alarms.
 
----
-
-## 1. How `transform_tool_result` Works in Hermes
-
-In Hermes Agent (`0.23.1+`), hooks like `pre_llm_call` are **additive** (Hermes joins every plugin's returned context string with `\n\n`).  
-Transform hooks (`transform_tool_result`, `transform_terminal_output`, `transform_llm_output`) follow a **first-wins** rule:
-
-1. Enabled plugins load in `requires_plugins` topological waves, sorted alphabetically by manifest `name` within each wave.
-2. Hermes invokes callbacks in order and keeps **only the first non-`None` `str`**; callbacks returning `None` pass through untouched.
-
----
-
-## 2. Cooperative Runtime Coexistence (Zero Lost Transforms)
-
-When `tool_hints: true` is enabled in Hermes' configuration, Atlas Evolution's `with_lesson` callback enforces three guarantees:
+## 1. Cooperative Runtime Deferral (`integration.py`, `hints.py`)
 
 ```mermaid
-flowchart TD
-    A["Tool Result Enters transform_tool_result"] --> B{"status in (error, blocked) and JSON != success:true?"}
-    B -- "No (succeeding call)" --> C["Return None immediately (zero interference with caches, search rankers, or write scanners)"]
-    B -- "Yes (real failure with active lesson)" --> D{"Does any plugin loaded AFTER Atlas Evolution transform non-ok results for this tool?"}
-    D -- "No" --> E["Attach lesson hint directly to the failing tool result mid-turn"]
-    D -- "Yes (e.g. later error redactor/transformer)" --> F["Yield transform_tool_result (return None) and deliver the hint additively on pre_llm_call"]
+sequenceDiagram
+    participant T as Failing Tool Call
+    participant AE as Atlas Evolution (with_lesson)
+    participant LP as Later Plugin (transform_tool_result)
+    participant LLM as Next pre_llm_call
+
+    T->>AE: status in ("error", "blocked") & not {"success": true}
+    alt Later enabled plugin transforms errors on this tool
+        AE-->>LP: return None (yields transform_tool_result!)
+        LP-->>LLM: Later plugin's transform preserved intact
+        AE->>LLM: Delivers lesson hint additively in pre_llm_call
+    else No later error-transform plugin on this tool
+        AE-->>LLM: Appends 1-line lesson hint once per session
+    end
 ```
 
-1. **Plugins loaded before Atlas Evolution (`a`..`g`, e.g. `atlas-jev-research`, `atlas-token-cache`):** Hermes already runs them first. If they return a string, theirs wins; when they return `None` (as they do on errors), Atlas Evolution delivers its hint.
-2. **Success-only plugins loaded after (`security-guidance`):** Atlas Evolution runs strictly on `status in ("error", "blocked")` and refuses JSON envelopes with `{"success": true}`, never competing with success-path transforms.
-3. **Error-transforming plugins loaded after (`i`..`z`):** `_Plugin` inspects the profile's later-loaded plugins via read-only AST metadata (cached per `config.yaml` stamp: `0 ms` on subsequent calls). Whenever a later plugin also transforms non-`ok` outcomes for that tool, `with_lesson` **yields `transform_tool_result` (`return None`)** so the later plugin's transform is preserved, and queues the lesson hint for **additive** delivery on the next `pre_llm_call` (`before_turn`).
+- **Off by default (`tool_hints: false`):** `transform_tool_result` is not even registered unless you explicitly enable `tool_hints: true` in `config.yaml`.
+- **Error-only & JSON-safe:** Even with `tool_hints: true`, `hints.attach()` strictly skips `ok` calls and refuses JSON envelopes carrying `{"success": true}` — so success-only plugins (`security-guidance`, citation enrichers, read caches) are never touched.
+- **Automatic cooperative yield:** If an enabled plugin loaded *after* `hermes-atlas-evolution` also transforms non-`ok` (`"error"` or `"any"`) results on that tool, `with_lesson` returns `None` on `transform_tool_result` and queues the lesson hint for additive delivery on the next `pre_llm_call`.
 
----
+## 2. Deep Outcome & Regex-Predicate AST Scanner (`environment.py`, `radar.py`)
 
-## 3. Deep AST Static Compatibility Engine (`environment.py` & `radar.py`)
+Static scanning parses up to `4 MB` of each plugin's `.py` source via `ast` (never importing or executing code):
 
-Without ever importing or executing third-party code, `code_hooks()` parses enabled plugins' Python ASTs:
+| Analysis Layer | What `0.14.2` Understands | Result |
+|---|---|---|
+| **Wrapper unwrapping** | `measured("transform_tool_result", plugin.with_lesson)` and `self.<helper>(tool_name)` | Exact tool scope instead of `unclear` |
+| **Outcome disjointness** | `status not in OK_SET`, `payload.get("success") is not True`, `"error" in parsed` vs. error-only guards | `ok`-only + `error`-only = **zero conflict** |
+| **Multi-helper regex predicates** | Module `frozenset`/`set` constants + `re.compile` allow/veto regexes (`VERBOS_LEITURA`, `VETO_EFEITO`) | Read-only caches vs. `write_file`/`patch` security scanners = **zero conflict** |
+| **`+local` & `--ref` awareness** | SemVer `+local` patched builds (`0.8.0+atlas.1`) & aligned `--ref` commit pins | Local patches preserved; zero reinstall loops |
 
-### 3.1. Wrapper Unwrapping & Helper Tracking
-- Unwraps registration wrappers such as `ctx.register_hook("transform_tool_result", measured("transform_tool_result", plugin.with_lesson))` while keeping zero-argument factories (`make()`) conservatively marked `unknown`.
-- Follows `self.<helper>(tool_name)` / `cls.<helper>(tool_name)` and local variable aliases derived from tool name parameters.
-
-### 3.2. Outcome Disjointness (`outcomes: "ok" | "error"`)
-- Detects when a transform callback runs strictly on **success** (`outcomes = "ok"`, e.g. `status not in OK_SET`, `payload.get("success") is not True`, or skipping `{"error": ...}` envelopes as in `security-guidance`) vs. strictly on **failure** (`outcomes = "error"`, e.g. `payload.get("status") not in ("error", "blocked")`).
-- When one callback is `"ok"` and the other is `"error"`, their runtime call sets are disjoint (`{"ok"} ∩ {"error"} = ∅`) and `overlap()` reports `("none", [])`.
-
-### 3.3. Multi-Helper Unions & Regex Predicate Matchers
-- When a callback delegates return values across multiple helpers (such as a read-only deduplicator `dedup.avaliar(...)` plus a `terminal`/`execute_code` noise cleaner), the analyzer computes the exact union of their tool sets and `re.compile(...)` allow/veto predicates.
-- Read-only caches that veto `write_file`, `patch`, and `skill_manage` are never falsely flagged against `security-guidance`, while genuine overlaps (such as two plugins both transforming successful `web_search` calls) remain accurately reported.
-
----
-
-## 4. Pinned Commits, `+local` Patched Builds & Hosted Scope Isolation
-
-- **Pinned commits matching the lead (`pinned == self_sha`):** profiles pinned with `--ref <sha>` to the exact commit the lead profile runs are recognized as current and never re-flagged in an update loop.
-- **Preserving `+local` patched builds:** plugins carrying a SemVer / PEP 440 local build label (such as `0.8.0+atlas.1`) are never queued for catalog overwrite.
-- **Hosted/pooled scope safety (`ScopeSwitchRefused`):** when `pinned_profile(home)` cannot switch profiles in a pooled host, `_read_hermes_config` verifies `get_config_path()` and falls back to reading the target profile's `config.yaml` directly instead of returning the host profile's config.
+![Environment tab in v0.14.2 showing offline doctor checks and genuine overlap detection](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-environment-en.png)

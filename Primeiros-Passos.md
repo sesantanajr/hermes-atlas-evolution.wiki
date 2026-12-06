@@ -1,72 +1,43 @@
 # Primeiros Passos
 
-O **Atlas Evolution** (`hermes-atlas-evolution`) requer **Hermes Agent `0.23.1` ou superior** (testado até `0.23.6`) e Python `3.11` a `3.14`, usando apenas a biblioteca padrão do Python (sem dependências externas em tempo de execução).
+[English](Getting-Started) · [Español](Primeros-Pasos) · **Português (Brasil)** · [Início da Wiki](Home)
 
----
+Configure o **Atlas Evolution `0.14.2`** em um perfil ou em toda a sua instalação multiperfil do Hermes em menos de cinco minutos.
 
-## 1. Instalação
+## 1. Pré-requisitos
 
-### Num único perfil (Catálogo ou GitHub)
+- **Hermes Agent `>= 0.23.1`** (validado até a `0.23.6`, pronto para gateway multiperfil).
+- `git` (usado pelo instalador oficial de plugins do Hermes).
+- Zero dependências externas (usa apenas a biblioteca padrão do Python `3.11–3.14`).
+
+## 2. Instalação
 
 ```bash
-# Pelo catálogo oficial de plugins do Hermes (versão revisada)
+# Um perfil — pelo Catálogo de Plugins do Hermes (versão revisada)
 hermes plugins install hermes-atlas-evolution
 hermes plugins enable hermes-atlas-evolution
-hermes evolution
 
-# Ou diretamente do repositório GitHub
+# Ou direto do GitHub
 hermes plugins install sesantanajr/hermes-atlas-evolution --enable
-```
 
-Para um perfil nomeado, adicione `-p <perfil>` em qualquer comando:
-
-```bash
-hermes -p atlas-ai plugins install sesantanajr/hermes-atlas-evolution --enable
-```
-
-### Em todos os perfis de uma vez (`install.sh`)
-
-```bash
+# Todos os perfis de uma vez — via install.sh (roda só comandos oficiais do Hermes)
 git clone https://github.com/sesantanajr/hermes-atlas-evolution.git
-sh hermes-atlas-evolution/install.sh --all --install-missing --yes
+sh hermes-atlas-evolution/install.sh --all --yes --install-missing
 ```
 
-O `install.sh` usa apenas os comandos oficiais do Hermes (`plugins update` onde o plugin já existe e `plugins install` onde ainda não há). Na primeira rodada, o plugin lê de forma somente-leitura até **14 dias de histórico** do perfil para não começar do zero.
+Instalar ativa o plugin a quente num gateway em execução sem reiniciar. Dois minutos após carregar (ou na hora com `hermes -p default evolution learn`), a primeira rodada relê até **14 dias** do histórico local (`state.db`, somente leitura) para já iniciar com notas e lições.
 
----
+## 3. Explore o Menu do Terminal e o Painel Web
 
-## 2. Modos de Operação
-
-| Modo | O que faz sozinho | O que espera a sua decisão |
-|---|---|---|
-| **Assistido (`assist`)** *(padrão)* | Remove apenas entradas repetidas palavra por palavra entre `MEMORY.md` e `USER.md` (guardando cópia antes). | Todo o resto vira proposta curta com desfazer. |
-| **Auto (`auto`)** *(você liga)* | Aposenta lições ineficazes ou de ferramentas sem uso; oferece lições comprovadas entre perfis; trava skills que o curador reescreve sem parar; move pastas `.install-*` quebradas para a lixeira (30 dias); repara unidade systemd do gateway quando nenhum gateway está vivo; roda `hermes pm gc` semanalmente; instala pelo nome do catálogo em perfis novos em uso (se o líder veio do catálogo). | Desligar/remover/atualizar plugins, arquivar skills e qualquer ação irreversível fora do `pm gc`. |
-| **Manual (`manual`)** | Nada. Apenas observa, mede e propõe. | Tudo. |
-
-Para ligar o **Modo Auto em todos os perfis de uma vez** (guardando os valores anteriores para reversão imediata):
+![Menu interativo de 15 telas no terminal na v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/terminal-menu-pt.png)
 
 ```bash
-hermes -p default evolution fleet auto on
-# Para voltar exatamente ao estado anterior de cada perfil:
-hermes -p default evolution fleet auto off
+hermes -p default evolution                # menu interativo de 15 telas no terminal
+hermes -p default evolution fleet          # todos os perfis, memória do gateway e deriva pós-atualização
+hermes -p default evolution fleet auto on  # Modo Auto em todos os perfis (desfazer: fleet auto off)
+hermes -p default evolution owner          # marque seus IDs no Telegram / Discord / API
 ```
 
----
+![Visão Geral do painel na v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-overview-pt.png)
 
-## 3. Quem é você nos chats (`owner`)
-
-Em canais de chat (Telegram, WhatsApp, Discord, Slack, `api_server`), o plugin só entrega lições escritas por você/refletor e só ativa lições derivadas automaticamente nos turnos que **atendem você**.
-
-```bash
-hermes -p <perfil> evolution owner
-```
-
-Ou pela aba **Configurações** do painel **Evolution** no dashboard do Hermes (com login).
-
----
-
-## 4. Abrindo o Menu e o Painel Web
-
-- **Menu interativo no terminal (15 telas):** `hermes -p <perfil> evolution`
-- **Visão de todos os perfis:** `hermes -p default evolution fleet`
-- **Dashboard Web / Hermes Desktop:** aba **Evolution** na barra lateral (visão geral, lições e propostas com filtro instantâneo, frota, saúde, ambiente, configurações — incluindo `overlay_pins` e `fleet_managed` — e histórico com **Desfazer**).
+Próximos passos: [Ciclo de Evolução e Índice](Ciclo-de-Evolucao-e-Indice) · [Compatibilidade Zero-Conflito](Compatibilidade-Zero-Conflito)
