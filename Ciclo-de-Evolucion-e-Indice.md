@@ -2,45 +2,45 @@
 
 [English](Evolution-Loop-and-Index) · **Español** · [Português (Brasil)](Ciclo-de-Evolucao-e-Indice) · [Inicio de la Wiki](Home)
 
-Cómo Atlas Evolution convierte fallos repetidos en lecciones verificadas estadísticamente y calcula una puntuación diaria transparente de `0–100` por perfil.
+Cómo Atlas Evolution `0.14.3` rastrea recuperaciones causales en el mismo turno, convierte errores recurrentes en lecciones medidas seguras para la caché de prompt y calcula una puntuación diaria transparente de `0–100` en 5 partes por perfil.
 
-## 1. Arquitectura de Lazo Cerrado
+## 1. Arquitectura Causal en Bucle Cerrado
 
 ```mermaid
 flowchart LR
-    A["Hooks de Hermes + Historial 14d"] --> B["22 Clases de Fallo (Sin Texto Privado)"]
-    B --> C["14 Plantillas Integradas"]
-    B -.-> D["Reflector (<= 6/día, Redactado)"]
-    C --> E["Playbook (Activas / Candidatas)"]
+    A["Hooks de Hermes + Historial 14d"] --> B["Firmas Limpias y Recuperaciones Causales"]
+    B --> C["14 Plantillas Concisas"]
+    B -.-> D["Reflector (<= 6/día, Prioridad Causal)"]
+    C --> E["Manual Determinista (Ordenado por ID)"]
     D -.->|"Cuarentena"| E
-    E --> F["Prompt de Sistema y Pistas Cooperativas"]
-    B --> G["Medición Poisson e Índice de Evolución"]
+    E --> F["Prompt Seguro para Caché y Pistas Cooperativas"]
+    B --> G["Evaluación Poisson / Provisional e Índice 5 Partes"]
     G --> H["Propuestas Reversibles y Retiro Auto"]
 ```
 
-1. **Clasificación privada:** Las llamadas fallidas se reducen a `(herramienta, clase_de_fallo, detalle_filtrado)`. Nunca se guarda texto de conversación, prompts ni argumentos crudos.
-2. **Plantillas y Reflector en Cuarentena:** Una firma que se repite `>= 3` veces en `>= 2` sesiones o días activa una lección de plantilla (tras 2 ocurrencias en tus propios turnos con `lessons: auto`). Los errores sin plantilla obtienen un borrador JSON del reflector (`<= 300` caracteres redactados) que permanece en **cuarentena** hasta tu aprobación.
-3. **Medición real (`lesson_measure`):** Medida desde el instante en que el agente lee la lección por primera vez:
-   - **Efectiva (`helps`):** La línea base predice `>= 3,0` fallos posteriores y los fallos caen con Poisson unilateral `p < 0,10`.
-   - **Crédito provisional (`0.14.2`):** Lecciones activas leídas durante `>= 3` días que recortan la tasa de fallo en `>= 50%` aportan peso `0,5` mientras acumulan muestra completa.
-   - **Retirada (`auto`):** Las lecciones que no reducen fallos tras `>= 30` llamadas o cuya herramienta lleva 30 días sin usarse se retiran automáticamente.
+1. **Clasificación limpia y causal:** Las llamadas fallidas pasan a `(herramienta, clase, pista_filtrada)` sin guardar texto de conversaciones. La salida `1` benigna de `grep`/`rg`/`diff`/`cmp` se descarta, las pistas `command_failed` incluyen el programa CLI (`git_exit_128`, `rg_exit_2`) y las recuperaciones error→éxito en el mismo turno (`recovery_daily`) indican al reflector qué comando resolvió el error.
+2. **Manual seguro para caché y Reflector en Cuarentena:** Las lecciones top-K se ordenan por `lesson.id` para proteger `prompt_caching.cache_ttl: auto`. Los fallos sin plantilla reciben un borrador validado en JSON (`<= 300` caracteres redactados) que permanece en **cuarentena** hasta tu aprobación.
+3. **Medición real y provisional con unidad explícita (`lesson_measure`):** Medida desde la primera exposición (`%/llamada` o `/día`):
+   - **Efectiva (`helps`):** La línea base predice `>= 3,0` fallos y la caída alcanza Poisson unilateral `p < 0,10`.
+   - **Medición provisional en vivo (`0.14.3`):** `evaluate()` persiste `rate_before`, `rate_after` y `basis` mientras `verdict` es `None`; las lecciones leídas `>= 3` días con recorte `>= 50%` muestran `measuring (...)` y aportan peso `0,5` (tope `85`).
+   - **Memoria, skills y confusión:** Señala contradicciones numéricas (`conflict`), verifica restauraciones contra amenazas (`unsafe_content`), estratifica skills en turnos con herramientas (`with_tools`) y etiqueta ráfagas de `>= 5` cambios como `confounded`.
 
-![Pestaña Lessons en v0.14.2 con filtro instantáneo y reducciones medidas de fallos](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-lessons-en.png)
+![Pestaña Lessons en v0.14.3 con efectos medidos por llamada](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1bf4a7e847ab4507841346a5a75223076589ee05/screenshots/panel-lessons-en.png)
 
-## 2. El Índice de Evolución (`0–100`)
+## 2. El Índice de Evolución en 5 Partes (`0–100`)
 
 | Componente | Peso | Qué mide | Muestra mín. (7d) |
 |---|---:|---|---|
-| `tools` | `30%` | Llamadas de herramientas sin error | `40` llamadas |
-| `turns` | `25%` | Turnos completados y sin lentitud | `20` turnos |
-| `feedback` | `15%` | Correcciones tuyas frente a señales positivas | `20` turnos tuyos |
-| `lessons` | `15%` | Lecciones efectivas (`1,0`) + provisionales 3d (`0,5`) | `1` lección |
-| `health` | `15%` | Gateway, SQLite WAL, tamaño de contexto, plugins | Lectura activa |
+| `tools` | `30%` | Llamadas a herramientas sin error | `40` llamadas |
+| `turns` | `25%` | Turnos interactivos completados y fluidos | `20` turnos |
+| `you` | `20%` | Bajas correcciones y preguntas repetidas | `20` turnos interactivos |
+| `lessons` | `10%` | Lecciones efectivas (`1,0`) + provisionales 3d (`0,5`) | `1,0` peso |
+| `health` | `15%` | Gateway, SQLite WAL, disco/memoria/swap y servidor | Control activo |
 
 ## 3. Modos y Propuestas
 
-- **Asistido** *(por defecto)*: Elimina entradas idénticas entre `MEMORY.md` y `USER.md` (con copia de seguridad); todo lo demás se convierte en propuesta.
-- **Auto** *(opcional)*: Además bloquea skills reescritas en exceso, retira lecciones ineficaces, mueve carpetas `.install-*` fallidas a su papelera (30d), repara rutas Python borradas del gateway systemd de usuario, ejecuta `hermes pm gc` semanal cuando es seguro e instala el plugin por catálogo en perfiles activos.
+- **Asistido** *(por defecto)*: Elimina duplicados exactos entre `MEMORY.md` y `USER.md` (con respaldo); todo lo demás se presenta como propuesta.
+- **Auto** *(opcional)*: Además bloquea skills inestables del curador, retira lecciones ineficaces, mueve carpetas `.install-*` fallidas a papelera (30d), repara rutas Python muertas del servicio del gateway, ejecuta `hermes pm gc` semanal cuando es seguro e instala el plugin por catálogo en perfiles activos.
 - **Manual**: Solo mide y propone.
 
-![Pestaña Proposals en v0.14.2 con barra de filtro instantáneo y etiquetas de riesgo](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-proposals-en.png)
+![Pestaña Proposals en v0.14.3 con filtro instantáneo e insignias de riesgo](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1bf4a7e847ab4507841346a5a75223076589ee05/screenshots/panel-proposals-en.png)

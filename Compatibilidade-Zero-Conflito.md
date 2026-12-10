@@ -1,41 +1,40 @@
-# Compatibilidade Zero-Conflito
+# Hermes 1.0 e Compatibilidade Zero-Conflito
 
 [English](Zero-Conflict-Compatibility) · [Español](Compatibilidad-Cero-Conflicto) · **Português (Brasil)** · [Início da Wiki](Home)
 
-No Hermes Agent, múltiplos plugins podem assinar `pre_llm_call` e `post_tool_call` de forma aditiva, **mas `transform_tool_result` mantém apenas a primeira mudança diferente de `None`**. O Atlas Evolution `0.14.2` foi projetado para nunca sobrescrever nem bloquear seus outros plugins — e nunca disparar falsos alarmes de conflito.
+No Hermes Agent, vários plugins podem assinar `pre_llm_call` e `post_tool_call` de forma aditiva, **mas `transform_tool_result` (além de `transform_api_error_classification` e `pre_verify` no Hermes 1.0) mantém apenas o primeiro retorno diferente de `None`**. O Atlas Evolution `0.14.3` foi projetado para coexistência sub-milissegundo e zero-conflito do **Hermes `0.23.1` ao `1.0.0+`**.
 
-## 1. Cessão Cooperativa em Tempo de Execução (`integration.py`, `hints.py`)
+## 1. Cessão Cooperativa e Pré-Aquecimento Assíncrono (`integration.py`, `hints.py`)
 
 ```mermaid
 sequenceDiagram
-    participant T as Ferramenta com Falha
+    participant T as Chamada com Falha
     participant AE as Atlas Evolution (with_lesson)
     participant LP as Plugin Posterior (transform_tool_result)
     participant LLM as Próximo pre_llm_call
 
     T->>AE: status in ("error", "blocked") e não {"success": true}
-    alt Plugin ativo carregado depois transforma falhas desta ferramenta
-        AE-->>LP: return None (cede o transform_tool_result!)
+    alt Plugin posterior ativo transforma erros nessa ferramenta (pré-aquecido)
+        AE-->>LP: return None (cede o transform_tool_result em ~0 ms!)
         LP-->>LLM: Transformação do plugin posterior preservada intacta
         AE->>LLM: Entrega a dica de forma aditiva no pre_llm_call
-    else Nenhum plugin posterior transforma falhas desta ferramenta
-        AE-->>LLM: Anexa dica curta de 1 linha uma vez por sessão
+    else Nenhum plugin posterior transforma erros nessa ferramenta
+        AE-->>LLM: Anexa dica de 1 linha uma vez por sessão
     end
 ```
 
-- **Desligado por padrão (`tool_hints: false`):** `transform_tool_result` nem sequer é registrado a menos que você ative `tool_hints: true` no `config.yaml`.
-- **Estritamente em falhas e seguro para JSON:** Mesmo com `tool_hints: true`, `hints.attach()` ignora chamadas `ok` e recusa envelopes JSON com `{"success": true}` — preservando plugins que atuam só em sucesso (`security-guidance`, enriquecedores de pesquisa, caches de leitura).
-- **Cessão cooperativa automática:** Se um plugin habilitado carregado *depois* do `hermes-atlas-evolution` também transforma resultados não-`ok` (`"error"` ou `"any"`) naquela ferramenta, `with_lesson` retorna `None` em `transform_tool_result` e entrega a dica aditivamente no próximo `pre_llm_call`.
+- **Zero trava fria no AST (`0.14.3`):** `compute_later_transforms()` pré-aquece em background na thread `_preload` e cede de forma conservadora se a configuração ainda não foi lida — zero varredura AST síncrona no meio do turno.
+- **Estritamente em erros e seguro para JSON:** `hints.attach()` pula chamadas `ok` e recusa envelopes `{"success": true}`, deixando plugins só de sucesso (`atlas-token-cache`, `security-guidance`, `atlas-jev-research`) intactos.
+- **Linhagem Multiplex do Hermes 1.0:** `_process_lineage` global no processo + fallback somente leitura no `state.db` preservam a confiança do dono entre `profile_routes` (`advanced-delegation`), `delegation.auto_resume` e rotinas continuadas da Inbox sem vazar para terceiros.
 
-## 2. Análise Estática AST por Desfecho e Predicados Regex (`environment.py`, `radar.py`)
+## 2. Scanner AST de 51 Hooks por Desfecho e `BoolOp` (`environment.py`, `knowledge/`)
 
-A varredura estática lê até `4 MB` dos arquivos `.py` de cada plugin via `ast` (sem jamais importar ou executar código):
+A varredura estática analisa até `4 MB` dos arquivos `.py` de cada plugin via `ast` (sem importar nem executar):
 
-| Camada de Análise | O que a `0.14.2` Compreende | Resultado |
+| Camada de Análise | O que a `0.14.3` Entende | Resultado |
 |---|---|---|
-| **Desembrulho de wrappers** | `measured("transform_tool_result", plugin.with_lesson)` e `self.<helper>(tool_name)` | Escopo exato em vez de `unclear` |
-| **Disjunção de desfechos** | `status not in OK_SET`, `payload.get("success") is not True`, `"error" in parsed` vs. guardas só de erro | Só `ok` + só `error` = **zero conflito** |
-| **Predicados regex multi-helper** | Constantes `frozenset`/`set` + regexes `re.compile` de permissão/veto (`VERBOS_LEITURA`, `VETO_EFEITO`) | Caches de leitura vs. alertas de escrita (`write_file`/`patch`) = **zero conflito** |
-| **Preservação `+local` e `--ref`** | Versões patchadas SemVer `+local` (`0.8.0+atlas.1`) e pinos `--ref` alinhados | Patches locais preservados; zero loops |
+| **51 hooks do Hermes 1.0 e wrappers** | `register_hook` posicional/nomeado, wrappers `measured(...)`, `_tool_vars_of` por parâmetros reais | Escopo exato sem contaminação falsa de variáveis |
+| **Disjunção por desfecho e `BoolOp`** | Guardas `BoolOp(Or/And)`, cadeias `elif`, plugins só de `ok` vs só de `error` | `atlas-token-cache` + `security-guidance` + `tool_hints` = **zero conflito** |
+| **Reescritores, Skills Hub e `+local`** | Binários `atlas-rtk` / `rtk-rewrite`, `name` no frontmatter de `SKILL.md`, `.hub/lock.json`, SemVer 2.0, builds `+local` | Zero falsas lições `missing_dependency` ou sobrescrita de patches locais |
 
-![Aba Ambiente na v0.14.2 com doctor por perfil e detecção real de sobreposição](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-environment-pt.png)
+![Aba Ambiente na v0.14.3 mostrando doctor 1.0 offline e varredura zero-conflito](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1bf4a7e847ab4507841346a5a75223076589ee05/screenshots/panel-environment-pt.png)
